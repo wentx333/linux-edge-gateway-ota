@@ -1,0 +1,175 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: remote-ota-provision --server HOST:PORT --target ID --token-file PATH
+       [--product NAME] [--model NAME] [--hw-revision REV] [--channel NAME]
+       [--insecure-demo]
+
+Default mode requires HTTPS with certificate verification. The HTTP option is
+for an isolated local QEMU lab only.
+EOF
+}
+
+SERVER=""
+TARGET=""
+TOKEN_FILE=""
+INSECURE_DEMO=0
+PRODUCT="Linux edge gateway"
+MODEL="qemux86-64"
+HW_REVISION="provisioned"
+UPDATE_CHANNEL="stable"
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --server)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            SERVER="$2"
+            shift 2
+            ;;
+        --target)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            TARGET="$2"
+            shift 2
+            ;;
+        --token-file)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            TOKEN_FILE="$2"
+            shift 2
+            ;;
+        --product)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            PRODUCT="$2"
+            shift 2
+            ;;
+        --model)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            MODEL="$2"
+            shift 2
+            ;;
+        --hw-revision)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            HW_REVISION="$2"
+            shift 2
+            ;;
+        --channel)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            UPDATE_CHANNEL="$2"
+            shift 2
+            ;;
+        --insecure-demo)
+            INSECURE_DEMO=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run this command as root." >&2
+    exit 1
+fi
+
+# The token must survive RAUC switching to the other root filesystem.
+# Fail closed if the persistent data filesystem is not mounted, otherwise a
+# config written below /data could be lost with the active root slot.
+PROC_MOUNTS=/proc/mounts
+if ! awk '$2 == "/data" { mounted = 1 } END { exit !mounted }' "$PROC_MOUNTS"; then
+    echo "Persistent /data partition is not mounted. Refusing to provision." >&2
+    exit 1
+fi
+
+case "$SERVER" in
+    *:*) ;;
+    *) echo "Server must include a port, for example ota.example.com:443" >&2; exit 2 ;;
+esac
+case "$SERVER" in
+    *[!A-Za-z0-9.:_-]*) echo "Server contains unsupported characters." >&2; exit 2 ;;
+esac
+if [ ! -r "$TOKEN_FILE" ]; then
+    echo "A readable target token file is required." >&2
+    exit 2
+fi
+TOKEN=""
+IFS= read -r TOKEN < "$TOKEN_FILE" || [ -n "$TOKEN" ]
+case "$TARGET" in
+    ''|*[!A-Za-z0-9._-]*) echo "Target ID must use letters, digits, dot, underscore or hyphen." >&2; exit 2 ;;
+esac
+validate_attribute() {
+    name=$1
+    value=$2
+    case "$value" in
+        ''|*[!A-Za-z0-9._+-]*) echo "$name contains unsupported characters." >&2; exit 2 ;;
+    esac
+}
+case "$PRODUCT" in
+    ''|*[!A-Za-z0-9\ ._+-]*) echo "Product name contains unsupported characters." >&2; exit 2 ;;
+esac
+validate_attribute "Model" "$MODEL"
+validate_attribute "Hardware revision" "$HW_REVISION"
+validate_attribute "Update channel" "$UPDATE_CHANNEL"
+case "$TOKEN" in
+    ''|*[!A-Fa-f0-9-]*) echo "Target token must be hexadecimal or UUID text." >&2; exit 2 ;;
+esac
+if [ "${#TOKEN}" -lt 32 ] || [ "${#TOKEN}" -gt 128 ]; then
+    echo "Target token length must be between 32 and 128 characters." >&2
+    exit 2
+fi
+
+CONFIG_DIR=/data/rauc-hawkbit-updater
+CONFIG_FILE=${CONFIG_DIR}/config.conf
+mkdir -p "$CONFIG_DIR"
+chown root:rauc-hawkbit "$CONFIG_DIR"
+chmod 0750 "$CONFIG_DIR"
+umask 077
+TMP_FILE=$(mktemp "${CONFIG_DIR}/.config.XXXXXX")
+trap 'rm -f "$TMP_FILE"' EXIT HUP INT TERM
+
+if [ "$INSECURE_DEMO" -eq 1 ]; then
+    SSL=false
+    SSL_VERIFY=false
+else
+    SSL=true
+    SSL_VERIFY=true
+fi
+
+cat > "$TMP_FILE" <<EOF
+[client]
+hawkbit_server = ${SERVER}
+target_name = ${TARGET}
+auth_token = ${TOKEN}
+ssl = ${SSL}
+ssl_verify = ${SSL_VERIFY}
+bundle_download_location = /tmp/remote-ota-bundle.raucb
+retry_wait = 60
+connect_timeout = 20
+timeout = 60
+post_update_reboot = true
+log_level = message
+
+[device]
+product = ${PRODUCT}
+model = ${MODEL}
+hw_revision = ${HW_REVISION}
+update_channel = ${UPDATE_CHANNEL}
+EOF
+
+chown root:rauc-hawkbit "$TMP_FILE"
+chmod 0640 "$TMP_FILE"
+mv "$TMP_FILE" "$CONFIG_FILE"
+trap - EXIT HUP INT TERM
+
+systemctl enable --now rauc-hawkbit-updater.service
+echo "Provisioned ${TARGET} for ${SERVER}. The updater service is enabled."
+if [ "$INSECURE_DEMO" -eq 1 ]; then
+    echo "WARNING: HTTP authentication is enabled only for an isolated lab. Use HTTPS with certificate verification for deployed devices." >&2
+fi

@@ -1,0 +1,15 @@
+.env
+build/
+downloads/
+sstate-cache/
+layers/
+tmp/
+*.pem
+*.key
+*.raucb
+kas-version.yml
+target-token*
+__pycache__/
+*.py[cod]
+.DS_Store
+dist/

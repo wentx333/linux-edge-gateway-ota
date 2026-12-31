@@ -1,0 +1,20 @@
+# Repackage the architecture-independent hawkBit application files on the
+# host-native Java runtime. The upstream release image is currently amd64-only.
+FROM --platform=linux/amd64 hawkbit/hawkbit-update-server:1.2.2@sha256:c8067cfae407b240d901eb94c705d710b53b317769944f1088faed961e7382ff AS upstream
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
+
+WORKDIR /app
+COPY --from=upstream --chown=1000:0 /app/ /app/
+RUN mkdir -p /app/artifactrepo && chown 1000:0 /app/artifactrepo
+
+ENV PROFILES=mysql \
+    X_MS=768m \
+    X_MX=768m \
+    XX_MAX_METASPACE_SIZE=250m \
+    XX_METASPACE_SIZE=250m \
+    XSS=300k \
+    GC=G1
+
+USER 1000:0
+EXPOSE 8080
+ENTRYPOINT ["sh", "-c", "exec java ${JAVA_OPTS} -Dspring.profiles.active=${PROFILES} -Xms${X_MS} -Xmx${X_MX} -XX:MaxMetaspaceSize=${XX_MAX_METASPACE_SIZE} -XX:MetaspaceSize=${XX_METASPACE_SIZE} -Xss${XSS} -XX:+Use${GC}GC -XX:+UseStringDeduplication -XX:+UseCompressedOops -XX:+HeapDumpOnOutOfMemoryError org.springframework.boot.loader.launch.JarLauncher \"$@\""]

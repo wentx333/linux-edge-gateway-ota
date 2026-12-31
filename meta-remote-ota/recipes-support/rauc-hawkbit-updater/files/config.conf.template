@@ -1,0 +1,20 @@
+# Provision this file on the device with remote-ota-provision.
+# The template intentionally contains no server credentials or target token.
+[client]
+hawkbit_server = configure-on-device
+target_name = configure-on-device
+auth_token = configure-on-device
+ssl = true
+ssl_verify = true
+bundle_download_location = /tmp/remote-ota-bundle.raucb
+retry_wait = 60
+connect_timeout = 20
+timeout = 60
+post_update_reboot = true
+log_level = message
+
+[device]
+product = Linux edge gateway
+model = qemux86-64
+hw_revision = demo
+update_channel = stable

@@ -1,0 +1,58 @@
+header:
+  version: 14
+
+machine: qemux86-64
+distro: poky
+
+repos:
+  meta-remote-ota:
+    layers:
+      meta-remote-ota:
+
+  meta-rauc:
+    url: https://github.com/rauc/meta-rauc.git
+    commit: d63878f20eba7a85ecf53566e7a3377e78bb46ac
+    path: layers/meta-rauc
+    layers:
+      .:
+
+  meta-rauc-community:
+    url: https://github.com/rauc/meta-rauc-community.git
+    commit: 319b38400524d4d310e87f188c33a2192a68cfcc
+    path: layers/meta-rauc-community
+    layers:
+      meta-rauc-qemux86:
+
+  poky:
+    url: https://git.yoctoproject.org/git/poky
+    commit: 682da15addebe9292c26e9d0f3877fd2712fa7b5
+    path: layers/poky
+    layers:
+      meta:
+      meta-poky:
+      meta-yocto-bsp:
+
+target:
+  - core-image-minimal
+  - qemu-demo-bundle
+
+local_conf_header:
+  remote-ota: |
+    DISTRO_FEATURES:append = " rauc"
+    INIT_MANAGER = "systemd"
+    IMAGE_FSTYPES = "tar.bz2 wic"
+    WKS_FILE = "qemux86-grub-efi.wks"
+    # The same fstab is packed into the WIC image and the RAUC rootfs tar.
+    # Avoid WIC adding a second copy of /data and /rescue mount entries.
+    WIC_CREATE_EXTRA_ARGS = "--no-fstab-update"
+    EXTRA_IMAGEDEPENDS += "ovmf"
+    PREFERRED_RPROVIDER_virtual-grub-bootconf = "rauc-qemu-grubconf"
+    EXTRA_IMAGE_FEATURES += "debug-tweaks ssh-server-openssh"
+    OTA_BUNDLE_VERSION ??= "1.0.0"
+    # Public test keypair supplied by meta-rauc-community for development only.
+    RAUC_KEY_FILE = "${COREBASE}/../meta-rauc-community/meta-rauc-raspberrypi/recipes-core/bundles/files/development-1.key.pem"
+    RAUC_CERT_FILE = "${COREBASE}/../meta-rauc-community/meta-rauc-raspberrypi/recipes-core/bundles/files/development-1.cert.pem"
+    RAUC_KEYRING_FILE = "ca.cert.pem"
+    RAUC_KEYRING_URI = "file://ca.cert.pem"
+    BB_NUMBER_THREADS = "4"
+    PARALLEL_MAKE = "-j4"
